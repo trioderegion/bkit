@@ -62,8 +62,8 @@ export default class ExtractorBase {
       'WORLD': 'World',
     }
 
-    const ourPacks = this.unlockedPacks();
-    const openSheets = this.openSheets();
+    const ourPacks = this.unlockedPacks(type);
+    const openSheets = this.openSheets(type);
 
     ourPacks.forEach(info => targets['PACK|' + info.id] = `${info.label} (${info.packageName})`);
     openSheets.forEach(doc => targets['SHEET|' + doc.uuid] = doc.name);
