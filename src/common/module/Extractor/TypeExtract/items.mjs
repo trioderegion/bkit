@@ -101,7 +101,7 @@ export default class ItemExtractor extends ExtractorBase {
     const context = await this.validateTarget({id: data._id, type: this.documentName, target: answer.target});
 
     const item = await KeepIdItem.createDialog(data, context);
-    const embedText = `@Embed[${item.uuid} classes="item-card"]`;
+    const embedText = `@Embed[${item.uuid}]`;
     navigator.clipboard.writeText(embedText);
     ui.notifications.info(`"${embedText}" written to clipboard.`);
     await game.user.setFlag('%id%', this.documentName + '-extractor', {type: item.type, folder: item.folder?.id});

@@ -1,5 +1,14 @@
 import ExtractorBase from './base.mjs';
 
+class KeepIdJournal extends CONFIG.JournalEntry.documentClass {
+  static async create(data = {}, operation = {}) {
+    operation.keepId = true;
+    return super.create(data, operation);
+  }
+
+  static get implementation() {return this};
+}
+
 export default class PageSplitter extends ExtractorBase {
 
   static {
@@ -10,7 +19,7 @@ export default class PageSplitter extends ExtractorBase {
         callback: header => {
           const li = header.closest(".page");
           const us = journal.document.pages.get(li.dataset.pageId);
-          (new this().split({pageuuid: us.uuid, targetuuid: us.parent.uuid, level: 3, type: 'text'}));
+          (new this().split({pageuuid: us.uuid, targetuuid: us.parent.uuid}));
         }
       });
     });
@@ -20,14 +29,30 @@ export default class PageSplitter extends ExtractorBase {
     return 'JournalEntryPage';
   }
 
-  async split({pageuuid = null, targetuuid = null, level = null, type = 'text', removeSource = true}) {
+  async split({pageuuid = null, targetuuid = null}, options = {}) {
+
+    options.asNew ??= false;
+    options.level ??= 3;
+    options.type ??= 'text';
+    options.removeSource ??= false;
+    options.preamble ??= true;
+    options.prefix ??= '';
+
+    foundry.utils.mergeObject(options, game.user.getFlag('%id%', `${this.documentName}-extractor`) ?? {});
+
     const fields = [
       new foundry.data.fields.StringField({label: 'Page to Split'}).toFormGroup({}, {name: 'pageuuid', value: pageuuid}).outerHTML,
-      new foundry.data.fields.DocumentUUIDField({label: 'Target Journal'}).toFormGroup({}, {name: 'targetuuid', value: targetuuid}).outerHTML,
-      new foundry.data.fields.NumberField({label: 'Split at Header'}).toFormGroup({}, {name: 'level', value: level, choices: {1: 1, 2: 2, 3: 3, 4: 4, 5: 5}}).outerHTML,
-      new foundry.data.fields.StringField({label: 'Create as Type'}).toFormGroup({}, {name: 'type', value: type ?? 'text'}).outerHTML,
-
-    ]
+      '<hr>',
+      new foundry.data.fields.DocumentUUIDField({label: 'Target Journal', required: false}).toFormGroup({}, {name: 'targetuuid', value: targetuuid}).outerHTML,
+      '<p>or</p>',
+      new foundry.data.fields.BooleanField({label: 'Create in New Journal'}).toFormGroup({}, {name: 'asNew', value: options.asNew}).outerHTML,
+      '<hr>',
+      new foundry.data.fields.NumberField({label: 'Split at Header'}).toFormGroup({}, {name: 'level', value: options.level, choices: {1: 1, 2: 2, 3: 3, 4: 4, 5: 5}}).outerHTML,
+      new foundry.data.fields.StringField({label: 'Create as Type'}).toFormGroup({}, {name: 'type', value: options.type}).outerHTML,
+      new foundry.data.fields.BooleanField({label: 'Remove from Source'}).toFormGroup({}, {name: 'removeSource', value: options.removeSource}).outerHTML,
+      new foundry.data.fields.BooleanField({label: 'Include Preamble'}).toFormGroup({}, {name: 'preamble', value: options.preamble}).outerHTML,
+      new foundry.data.fields.StringField({label: 'ID Prefix'}).toFormGroup({}, {name: 'prefix', value: options.prefix}).outerHTML,
+    ];
 
     const content = `<fieldset>${fields.join('')}</fieldset>`;
 
@@ -43,14 +68,37 @@ export default class PageSplitter extends ExtractorBase {
 
     pageuuid = answer.pageuuid;
     targetuuid = answer.targetuuid;
-    level = answer.level;
-    type = answer.type;
+    const level = answer.level;
+    const type = answer.type;
+    const removeSource = answer.removeSource;
+    const asNew = answer.asNew;
+
+    await game.user.setFlag('%id%', `${this.documentName}-extractor`, answer);
+
+    const page = await fromUuid(pageuuid);
+
+    if (asNew) {
+      const entryInfo = await this.promptContext('JournalEntry', {name: page.name, prefix: answer.prefix});
+      if (!entryInfo) return;
+      
+      const entryData = {
+        _id: this.genID(entryInfo.name, entryInfo.prefix),
+        folder: entryInfo.folder,
+        name: entryInfo.name,
+      }
+
+      const context = await this.validateTarget({id: entryData._id, type: 'JournalEntry', target: entryInfo.target});
+
+      const target = await KeepIdJournal.createDialog(entryData, context);
+      targetuuid = target.uuid;
+
+      target.sheet.render({force: true});
+    }
+
+    const journal = await fromUuid(targetuuid);
 
     const targetHeaders = Array.from({length: level}, (v, i) => `h${i + 1}`);
     const elementToSplitOn = `:is(${targetHeaders.join(',')})`
-
-    const page = await fromUuid(pageuuid);
-    const journal = await fromUuid(targetuuid);
 
     function nextUntil(elem, selector, filter) {
 
@@ -96,13 +144,13 @@ export default class PageSplitter extends ExtractorBase {
 
     const pageData = Array.from(headings).map( (heading, index) => {
 
-      const _id = index == 0 ? page.id : this.genID(heading.innerText ?? 'split');
-      if (index != 0) this.validateTarget({id: _id, type: this.documentName, target: targetuuid}); 
+      const _id = (index == 0 && !answer.preamble) ? page.id : this.genID(answer.prefix + (heading.innerText ?? 'split'));
+      if (index != 0 || answer.preamble) this.validateTarget({id: _id, type: this.documentName, target: targetuuid}); 
 
       const siblings = nextUntil(heading, elementToSplitOn);
       const pageHTML = siblings.map( sib => sib.outerHTML ).join('');
 
-      if (index == 0) return {
+      if (index == 0 && !answer.preamble) return {
         text: {content: pageHTML},
       }
 
@@ -117,9 +165,16 @@ export default class PageSplitter extends ExtractorBase {
 
     });
 
-    const [update, ...creation] = pageData;
-    await journal.createEmbeddedDocuments("JournalEntryPage", creation, {keepId: true});
-    if (removeSource) await page.update(update);
+    if (answer.preamble) {
+      //const [update, ...creation] = pageData;
+      await journal.createEmbeddedDocuments("JournalEntryPage", pageData, {keepId: true});
+      if (removeSource) await page.delete();
+    } else {
+      const [update, ...creation] = pageData;
+      await journal.createEmbeddedDocuments("JournalEntryPage", creation, {keepId: true});
+      if (removeSource) await page.update(update);
+    }
+
   }
 }
 

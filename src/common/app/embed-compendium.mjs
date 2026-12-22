@@ -3,9 +3,10 @@ class EmbedConfig extends foundry.abstract.DataModel {
     const fields = foundry.data.fields;
     return {
       config: new fields.StringField({required: false, label: 'Config', nullable: true}),
-      options: new fields.StringField({required: false, label: 'Options', nullable: true}),
+      //options: new fields.StringField({required: false, label: 'Options', nullable: true}),
       level: new fields.NumberField({required: false, label: 'Page Level', nullable: false, initial: 1, choices: {1:1, 2:2, 3:3}}),
       show: new fields.BooleanField({required: true, label: 'Show Title', initial: false, nullable: false}),
+      single: new fields.BooleanField({required: true, label: 'Single Page', initial: false, nullable: false}),
     }
   }
 
@@ -168,12 +169,20 @@ class EmbedCompendium extends foundry.applications.api.ApplicationV2 {
 
     this.config.updateSource(data.object);
     await this.config.saveState();
-    const isStatblock = this.config.config.includes('statblock');
+    //const isStatblock = this.config.config.includes('statblock');
 
     const index = await this.#getEntries();
     index.sort( (a, b) => a.name.localeCompare(b.name));
 
-    const pages = index.map( entry => ({type: 'text', category, name: entry.name, title: {level: this.config.level, show: this.config.show}, text: {content: `${isStatblock ? '<p>@Embed[' + entry.uuid + ' inline]{' + entry.name + '}</p>' : ''}<p>@Embed[${[entry.uuid, this.config.config, this.config.options].filter(e=>e).join(' ')}]</p>`}}));
+    const pages = [];
+    if (this.config.single) {
+      const text = index.map( entry => `<p>@Embed[${[entry.uuid, this.config.config].filter(e=>e).join(' ')}]{${entry.name}}</p>` );
+      pages.push({type: 'text', category, name: this.folder?.name ?? this.pack.name, title: {level: this.config.level, show: this.config.show}, text: {content: text.join('\n')}});
+    } else {
+      index.forEach( entry => pages.push({type: 'text', category, name: entry.name, title: {level: this.config.level, show: this.config.show}, text: {content: `<p>@Embed[${[entry.uuid, this.config.config].filter(e=>e).join(' ')}]</p>`}}));
+    }
+
+    //const pages = index.map( entry => ({type: 'text', category, name: entry.name, title: {level: this.config.level, show: this.config.show}, text: {content: `${isStatblock ? '<p>@Embed[' + entry.uuid + ' inline]{' + entry.name + '}</p>' : ''}<p>@Embed[${[entry.uuid, this.config.config].filter(e=>e).join(' ')}]</p>`}}));
 
     await journal.createEmbeddedDocuments('JournalEntryPage', pages);
   }
